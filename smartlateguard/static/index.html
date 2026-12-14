@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartLateGuard</title>
+<style>
+  :root { --ink:#0f1b2d; --card:#17283f; --line:#2b4263; --text:#eef3fa; --muted:#b9c8dc; --blue:#1773f8; --red:#ff6b6b; --green:#4ade80; --amber:#fbbf24; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Inter, "Segoe UI", Arial, sans-serif; background: var(--ink); color: var(--text); }
+  [v-cloak] { display:none; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 28px 16px 48px; }
+  header h1 { margin:0; font-size: 30px; }
+  header h1 span { color: var(--blue); }
+  header p { margin: 6px 0 22px; color: var(--muted); }
+  .banner { padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; }
+  .banner.err { background:#3b1a1f; border:1px solid #7f2a33; }
+  .grid { display:grid; grid-template-columns: 1.3fr 1fr; gap: 18px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .card h2 { margin:0 0 12px; font-size: 18px; }
+  .fields { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 520px) { .fields { grid-template-columns: 1fr; } }
+  label { display:block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  input, select { width:100%; padding: 9px 10px; background:#0f1b2d; color: var(--text); border:1px solid var(--line); border-radius: 8px; font-size: 15px; }
+  input:focus, select:focus { outline: 2px solid var(--blue); }
+  .hint { font-size: 12px; color: #8ea3bf; margin-top: 3px; }
+  .row { display:flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; align-items:center; }
+  button { cursor:pointer; border:0; border-radius: 9px; padding: 10px 16px; font-size: 15px; font-weight: 600; }
+  button.primary { background: var(--blue); color:#fff; }
+  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 500; }
+  button:disabled { opacity:.55; cursor:not-allowed; }
+  .thr { margin-top: 16px; }
+  .thr input[type=range] { padding:0; }
+  .result .badge { display:inline-block; padding: 6px 12px; border-radius: 999px; font-weight: 700; margin: 4px 0 12px; }
+  .badge.late { background:#4a1d22; color: var(--red); border:1px solid #7f2a33; }
+  .badge.ok { background:#12341f; color: var(--green); border:1px solid #1f6b3b; }
+  .bar { height: 14px; background:#0f1b2d; border:1px solid var(--line); border-radius: 999px; overflow:hidden; position:relative; }
+  .bar > i { display:block; height:100%; background: var(--blue); }
+  .bar > b { position:absolute; top:-2px; width:2px; height:18px; background: var(--amber); }
+  .big { font-size: 38px; font-weight: 800; margin: 6px 0 2px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  ul.warn { margin: 10px 0 0; padding-left: 18px; color: var(--amber); font-size: 13px; }
+  .err-list { color: var(--red); margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
+  footer { margin-top: 22px; color: #8ea3bf; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div id="app" v-cloak class="wrap">
+  <header>
+    <h1>Smart<span>Late</span>Guard</h1>
+    <p>Prediksi risiko keterlambatan pengiriman paket sejak dini.</p>
+  </header>
+
+  <div v-if="!health.model_loaded" class="banner err">
+    <b>Model belum siap.</b> {{ health.error || 'Memeriksa status model...' }}
+  </div>
+
+  <div class="grid">
+    <form class="card" @submit.prevent="predict">
+      <h2>Data pengiriman</h2>
+      <div class="fields">
+        <div v-for="f in fields" :key="f.name">
+          <label :for="f.name">{{ f.label }}</label>
+          <select v-if="f.type === 'select'" :id="f.name" v-model="form[f.name]" required>
+            <option v-for="o in f.options" :key="o" :value="o">{{ o }}</option>
+          </select>
+          <input v-else :id="f.name" type="number" v-model="form[f.name]" :min="f.min" :max="f.max"
+                 :step="f.type === 'int' ? 1 : 'any'" required>
+          <div v-if="f.range" class="hint">Rentang umum data latih: {{ f.range[0] }} sampai {{ f.range[1] }}</div>
+        </div>
+      </div>
+
+      <div class="thr">
+        <label for="thr">Threshold klasifikasi: <b>{{ threshold.toFixed(2) }}</b></label>
+        <input id="thr" type="range" min="0.30" max="0.70" step="0.01" v-model.number="threshold">
+        <div class="hint">Turunkan threshold untuk menangkap lebih banyak paket terlambat (recall naik, precision turun).</div>
+      </div>
+
+      <div class="row">
+        <button class="primary" type="submit" :disabled="loading || !health.model_loaded">{{ loading ? 'Memproses...' : 'Prediksi' }}</button>
+        <button class="ghost" type="button" @click="preset(1)">Contoh 1</button>
+        <button class="ghost" type="button" @click="preset(2)">Contoh 2</button>
+      </div>
+      <ul v-if="errors.length" class="err-list"><li v-for="e in errors" :key="e">{{ e }}</li></ul>
+    </form>
+
+    <section class="card result">
+      <h2>Hasil prediksi</h2>
+      <div v-if="!result" class="muted">Isi data pengiriman lalu tekan Prediksi.</div>
+      <div v-else>
+        <span class="badge" :class="result.prediction === 'terlambat' ? 'late' : 'ok'">
+          {{ result.prediction === 'terlambat' ? 'Berisiko terlambat' : 'Kemungkinan tepat waktu' }}
+        </span>
+        <div class="muted">Probabilitas terlambat</div>
+        <div class="big">{{ (result.probability_late * 100).toFixed(1) }}%</div>
+        <div class="bar"><i :style="{ width: (result.probability_late * 100) + '%' }"></i><b :style="{ left: (result.threshold * 100) + '%' }"></b></div>
+        <div class="hint">Garis kuning = threshold ({{ result.threshold.toFixed(2) }})</div>
+        <p class="muted">Tingkat keyakinan pada prediksi ini: <b>{{ (result.confidence * 100).toFixed(1) }}%</b></p>
+        <p>{{ result.recommendation }}</p>
+        <ul v-if="result.warnings.length" class="warn"><li v-for="w in result.warnings" :key="w">{{ w }}</li></ul>
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    Tugas Besar Machine Learning, model: <b>{{ health.model_type || '-' }}</b>. Hasil prediksi bersifat estimasi dan bukan kepastian.
+  </footer>
+</div>
+
+<script src="https://unpkg.com/vue@3.5.13/dist/vue.global.prod.js"></script>
+<script>
+const { createApp } = Vue;
+createApp({
+  data() {
+    return { fields: [], form: {}, threshold: 0.5, result: null, errors: [], loading: false,
+             health: { model_loaded: true, model_type: null, error: null } };
+  },
+  async created() {
+    const [schema, health] = await Promise.all([
+      fetch('/api/schema').then(r => r.json()),
+      fetch('/api/health').then(r => r.json()),
+    ]);
+    this.fields = schema.fields;
+    this.threshold = schema.default_threshold;
+    this.health = health;
+    this.preset(1);
+  },
+  methods: {
+    preset(n) {
+      const presets = {
+        1: { Warehouse_block: 'F', Mode_of_Shipment: 'Ship', Product_importance: 'low', Gender: 'F',
+             Customer_care_calls: 4, Prior_purchases: 3, Cost_of_the_Product: 180, Discount_offered: 45, Weight_in_gms: 2500 },
+        2: { Warehouse_block: 'B', Mode_of_Shipment: 'Flight', Product_importance: 'medium', Gender: 'M',
+             Customer_care_calls: 3, Prior_purchases: 5, Cost_of_the_Product: 250, Discount_offered: 4, Weight_in_gms: 5200 },
+      };
+      this.form = { ...presets[n] };
+      this.result = null; this.errors = [];
+    },
+    async predict() {
+      this.loading = true; this.errors = []; this.result = null;
+      try {
+        const res = await fetch('/api/predict', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...this.form, threshold: this.threshold }),
+        });
+        const data = await res.json();
+        if (!res.ok) this.errors = data.details && data.details.length ? data.details : [data.error];
+        else this.result = data;
+      } catch (e) {
+        this.errors = ['Tidak dapat menghubungi server. Pastikan aplikasi (python app.py) sedang berjalan.'];
+      } finally { this.loading = false; }
+    },
+  },
+}).mount('#app');
+</script>
+</body>
+</html>

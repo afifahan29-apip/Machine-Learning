@@ -1,0 +1,8 @@
+# GANTI versi scikit-learn sesuai output Colab (print(sklearn.__version__)).
+# Versi harus SAMA dengan Colab agar model_delay.joblib bisa dimuat.
+flask>=3.0
+pandas>=2.0
+numpy>=1.26
+joblib>=1.3
+scikit-learn==1.6.1
+torch>=2.0  # untuk memuat model_delay.pth (versi CPU cukup)
